@@ -10,6 +10,10 @@ The **third number** is for emergencies when we need to start branches for older
 
 ## [Unreleased](https://github.com/sgraaf/dominion-setup/compare/2026.7.0...HEAD)
 
+### Fixed
+
+- Extra piles (such as the Bane for Young Witch) no longer starve when the Black Market deck takes every unused Kingdom card during initial generation. If no eligible unused card remains, the pile takes an eligible card from the newly drawn deck and removes it from that deck. Pending piles are assigned together, so an earlier pile cannot take a card needed by a later one. Cards of a given Black Market deck are not taken.
+
 ## [2026.7.0](https://github.com/sgraaf/dominion-setup/compare/2026.6.0...2026.7.0) - 2026-12-30
 
 This release fixes random Kingdom-card swaps when the Black Market deck contains every unused Kingdom card, including after a Board code round trip, while preserving the usual card eligibility and Kingdom requirements.

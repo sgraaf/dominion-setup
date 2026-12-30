@@ -1031,6 +1031,53 @@ EXTRA_PILE_RULES: tuple[ExtraPileRule, ...] = (
 )
 
 
+def _assign_extra_piles(
+    pending_rules: list[ExtraPileRule],
+    candidates: list[Card],
+    black_market_deck: list[Card],
+    given: Board,
+) -> list[tuple[ExtraPileRule, Card]]:
+    """Assign every pending rule, backtracking when an earlier choice starves another.
+
+    Cards are tried in random order, unused candidates before drawn Black Market
+    cards, so the original greedy assignment is kept whenever it works. Failed
+    branches restore their removals. If no assignment exists, raise the original
+    greedy failure.
+    """
+    failures: list[ExtraPileRule] = []
+
+    def assign(rule_index: int) -> list[tuple[ExtraPileRule, Card]] | None:
+        if rule_index == len(pending_rules):
+            return []
+        rule = pending_rules[rule_index]
+        if (card := given.extra_piles.get(rule.mark)) is not None:
+            remaining = assign(rule_index + 1)
+            return None if remaining is None else [(rule, card), *remaining]
+
+        for source in (candidates, black_market_deck):
+            for card in tuple(source):
+                if source is black_market_deck and card in given.black_market_deck:
+                    continue
+                if not rule.is_eligible(card):
+                    continue
+                index = source.index(card)
+                source.pop(index)
+                remaining = assign(rule_index + 1)
+                if remaining is not None:
+                    return [(rule, card), *remaining]
+                source.insert(index, card)
+        failures.append(rule)
+        return None
+
+    assignments = assign(0)
+    if assignments is None:
+        # The first dead end is the original greedy failure.
+        rule = failures[0]
+        msg = f"No eligible {rule.mark} card ({rule.requirement}) available for {rule.trigger}"
+        raise SetupGenerationError(msg)
+    return assignments
+
+
 def _choose_extra_piles(  # noqa: PLR0913
     db: CardDatabase,
     kingdom_cards: list[Card],
@@ -1049,7 +1096,9 @@ def _choose_extra_piles(  # noqa: PLR0913
     Returns each extra pile along with the rule that required it, in the order
     they were chosen, the Prophecy, and the (at most *black_market_size*) cards
     of the Black Market deck. The *given* extra piles, Prophecy and Black Market
-    deck are used instead of drawn ones.
+    deck are used instead of drawn ones. If the drawn Black Market deck leaves
+    no eligible card for an extra pile, the pile takes a card from that deck.
+    Given Black Market cards are never taken.
     """
     # a copy, as chosen cards are removed. The given cards are not among them,
     # as ``generate_game`` excludes them from the draw.
@@ -1104,17 +1153,10 @@ def _choose_extra_piles(  # noqa: PLR0913
         if not pending_rules:
             return extra_piles, prophecy, black_market_deck
 
-        for rule in pending_rules:
-            resolved_triggers.add(rule.trigger)
-            if (card := given.extra_piles.get(rule.mark)) is None:
-                # the unused cards are in random order, so the first eligible
-                # one is a uniformly random choice
-                card = next(filter(rule.is_eligible, candidates), None)
-                if card is None:
-                    msg = f"No eligible {rule.mark} card ({rule.requirement}) available for {rule.trigger}"
-                    raise SetupGenerationError(msg)
-                candidates.remove(card)
-            extra_piles.append((rule, card))
+        extra_piles.extend(
+            _assign_extra_piles(pending_rules, candidates, black_market_deck, given),
+        )
+        resolved_triggers.update(rule.trigger for rule in pending_rules)
 
 
 # ── 3. Cards dealt out for specific cards in use ─────────────────────────────

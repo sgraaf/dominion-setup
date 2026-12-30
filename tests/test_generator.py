@@ -312,6 +312,72 @@ def test_including_a_whole_kingdom_sets_up_that_kingdom(
     ]
 
 
+@pytest.mark.parametrize("seed", range(5))
+def test_black_market_deck_does_not_starve_the_bane(
+    db: CardDatabase,
+    seed: int,
+) -> None:
+    kingdom = [
+        "Young Witch",
+        "Black Market",
+        "Bureaucrat",
+        "Gardens",
+        "Militia",
+        "Moneylender",
+        "Poacher",
+        "Remodel",
+        "Smithy",
+        "Throne Room",
+    ]
+    drawable = {"Cellar", "Chapel"}
+    base_cards = set(card_names(db.get_cards_by_set_edition(*BASE_2E)))
+    game = generate_game(
+        db,
+        sets_editions={BASE_2E},
+        include=kingdom,
+        exclude=[name for name in base_cards if name not in {*kingdom, *drawable}],
+        black_market_size=100,
+        rng=random.Random(seed),
+    )
+
+    bane_card = game.board.extra_piles[PileMarkKind.BANE].name
+    assert bane_card in drawable
+    assert {bane_card, *card_names(game.black_market_deck)} == drawable
+
+
+def test_black_market_fallback_coordinates_pending_extra_piles(
+    db: CardDatabase,
+) -> None:
+    kingdom = [
+        "Young Witch",
+        "Ferryman",
+        "Black Market",
+        "Bureaucrat",
+        "Gardens",
+        "Militia",
+        "Moneylender",
+        "Poacher",
+        "Remodel",
+        "Smithy",
+    ]
+    drawable = {"Cellar", "Village", "Council Room"}
+    base_cards = set(card_names(db.get_cards_by_set_edition(*BASE_2E)))
+    game = generate_game(
+        db,
+        sets_editions={BASE_2E},
+        include=kingdom,
+        exclude=[name for name in base_cards if name not in {*kingdom, *drawable}],
+        black_market_size=15,
+        rng=random.Random(1),
+    )
+
+    assert game.board.extra_piles == {
+        PileMarkKind.BANE: db.get_card_by_name("Cellar"),
+        PileMarkKind.FERRYMAN: db.get_card_by_name("Village"),
+    }
+    assert card_names(game.black_market_deck) == ["Council Room"]
+
+
 # a Kingdom of Base 2E cards, and Base 2E cards that are not in it
 BASE_KINGDOM = [
     "Cellar",
@@ -2379,6 +2445,51 @@ def test_black_market_deck_and_extra_piles_are_different_cards(
         unused=["Hamlet", "Village", "Smithy"],
         black_market_size=1,
     ) == ([("Bane", "Village")], None, ["Hamlet"])
+
+
+def test_extra_pile_can_take_a_card_from_the_black_market_deck(
+    choose_extra_piles: Callable[..., ExtraPiles],
+) -> None:
+    assert choose_extra_piles(
+        ["Young Witch", "Black Market"],
+        unused=["Hamlet", "Village"],
+        black_market_size=15,
+    ) == ([("Bane", "Hamlet")], None, ["Village"])
+
+
+def test_black_market_deck_does_not_starve_its_own_extra_piles(
+    choose_extra_piles: Callable[..., ExtraPiles],
+) -> None:
+    assert choose_extra_piles(
+        ["Black Market"],
+        unused=["Young Witch", "Hamlet"],
+        black_market_size=15,
+    ) == ([("Bane", "Hamlet")], None, ["Young Witch"])
+
+
+def test_extra_pile_does_not_take_a_given_black_market_card(
+    db: CardDatabase,
+    choose_extra_piles: Callable[..., ExtraPiles],
+) -> None:
+    given = Board(black_market_deck=tuple(get_cards(db, "Hamlet")))
+    with pytest.raises(SetupGenerationError, match="No eligible Bane card"):
+        choose_extra_piles(
+            ["Young Witch", "Black Market"],
+            unused=["Smithy"],
+            black_market_size=1,
+            given=given,
+        )
+
+
+def test_coordinated_extra_piles_raise_when_no_assignment_exists(
+    choose_extra_piles: Callable[..., ExtraPiles],
+) -> None:
+    with pytest.raises(SetupGenerationError, match="No eligible Ferryman card"):
+        choose_extra_piles(
+            ["Young Witch", "Ferryman", "Black Market"],
+            unused=["Village", "Council Room"],
+            black_market_size=15,
+        )
 
 
 @pytest.mark.parametrize(
