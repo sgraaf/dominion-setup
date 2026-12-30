@@ -38,7 +38,7 @@ from .models import (
 )
 
 
-class RichDefaultGroup(DefaultGroup, click.RichGroup):  # ty: ignore[invalid-method-override]
+class RichDefaultGroup(DefaultGroup, click.RichGroup):  # ty: ignore[incompatible-method-override]
     """DefaultGroup with Rich-formatted help output."""
 
 
