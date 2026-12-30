@@ -48,6 +48,11 @@ jobs:
       - name: Publish
         run: uv publish
 
+      - name: Verify PyPI release
+        env:
+          TAG: ${{ github.ref_name }}
+        run: curl --fail --silent --show-error "https://pypi.org/pypi/dominion-setup/$TAG/json" --output /dev/null
+
   github-release:
     needs: [publish]
     runs-on: ubuntu-latest
