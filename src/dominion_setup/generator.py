@@ -109,10 +109,11 @@ def generate_game(  # noqa: PLR0913
             place, or if it is ``None``, a card is drawn in its place. Everything that does not
             depend on the swapped card stays the same, and the swapped card is
             not drawn again. Nor are the extra piles and Black Market cards of
-            the game before the swap, even if they are no longer in use. A
-            replacement is included like the *include*d cards, so it must not
-            be *exclude*d, and the Kingdom must still meet the
-            *requirements*. Defaults to none.
+            the game before the swap, even if they are no longer in use. If no
+            Kingdom card is available for a random swap, an eligible Black
+            Market deck card is drawn instead. A replacement is included like
+            the *include*d cards, so it must not be *exclude*d, and the Kingdom
+            must still meet the *requirements*. Defaults to none.
         players: The number of players (2 to 6), to work out how many cards
             go in each pile. Defaults to ``None``, which leaves the pile sizes
             unknown.
@@ -145,13 +146,14 @@ def generate_game(  # noqa: PLR0913
     exclude = list(exclude)
     promos = list(promos)
 
-    def set_up(
+    def set_up(  # noqa: PLR0913
         given: Board,
         *,
         include: Iterable[str] = (),
         exclude: Iterable[str],
         max_landscapes: int,
         min_landscapes: int = 0,
+        allow_black_market_fallback: bool = False,
     ) -> Game:
         return _set_up(
             db,
@@ -167,6 +169,7 @@ def generate_game(  # noqa: PLR0913
             black_market_size=black_market_size,
             players=players,
             rng=rng,
+            allow_black_market_fallback=allow_black_market_fallback,
         )
 
     game = set_up(
@@ -203,6 +206,7 @@ def generate_game(  # noqa: PLR0913
             exclude=[*exclude, *swapped_out],
             max_landscapes=landscape_count,
             min_landscapes=landscape_count,
+            allow_black_market_fallback=replacement is None,
         )
     return game
 
@@ -222,13 +226,14 @@ def _set_up(  # noqa: PLR0913
     black_market_size: int,
     players: int | None,
     rng: random.Random,
+    allow_black_market_fallback: bool = False,
 ) -> Game:
     """Set up a game, with the *given* choices where they still apply.
 
     The game's ``board`` holds the choices it was set up with. The given Kingdom
     cards and Landscapes are included before the *include*d cards, even if
     *exclude*d, and the given extra piles and Black Market cards are never drawn
-    into the Kingdom.
+    into the Kingdom, unless a random swap has no other Kingdom card available.
     """
     # NOTE: the steps below consume *rng* in a fixed order, so reordering them
     # changes which game a given seed produces.
@@ -240,15 +245,9 @@ def _set_up(  # noqa: PLR0913
     }
     exclude = [
         # *exclude* keeps cards from being drawn, not the given ones out of the game
-        *(
-            name
-            for name in exclude
-            if name not in given_names and name not in excluded_landscape_names
-        ),
-        *(
-            card.name
-            for card in (*given.extra_piles.values(), *given.black_market_deck)
-        ),
+        name
+        for name in exclude
+        if name not in given_names and name not in excluded_landscape_names
     ]
     sets_editions, exclude = _restrict_promos(
         db,
@@ -257,6 +256,22 @@ def _set_up(  # noqa: PLR0913
         include=include,
         exclude=exclude,
     )
+    black_market_fallback = (
+        [
+            card
+            for card in given.black_market_deck
+            if card.name not in exclude and _is_in_selected_sets(card, sets_editions)
+        ]
+        if allow_black_market_fallback
+        else None
+    )
+    exclude = [
+        *exclude,
+        *(
+            card.name
+            for card in (*given.extra_piles.values(), *given.black_market_deck)
+        ),
+    ]
 
     # 1. Kingdom: 10 Kingdom piles that meet the *requirements*, and
     # *min_landscapes* to *max_landscapes* Landscapes, with the *include*d cards
@@ -270,7 +285,15 @@ def _set_up(  # noqa: PLR0913
         include=include,
         exclude=exclude,
         rng=rng,
+        black_market_fallback=black_market_fallback,
     )
+    if black_market_fallback is not None:
+        given = replace(
+            given,
+            black_market_deck=tuple(
+                card for card in given.black_market_deck if card not in kingdom_cards
+            ),
+        )
 
     # 2. Extra Kingdom piles (Bane, Ferryman, …), the Prophecy and the Black
     # Market deck
@@ -697,6 +720,16 @@ def is_selectable(card: Card) -> bool:
     return card.is_kingdom or bool(SELECTABLE_LANDSCAPE_TYPES & set(card.types))
 
 
+def _is_in_selected_sets(
+    card: Card,
+    sets_editions: set[tuple[CardSet, CardSetEdition]] | None,
+) -> bool:
+    """Return whether *card* belongs to one of the selected sets and editions."""
+    return sets_editions is None or any(
+        (card.set, edition) in sets_editions for edition in card.editions
+    )
+
+
 def _selectable_card_by_name(db: CardDatabase, name: str) -> Card:
     """Look up the Kingdom card or selectable Landscape called *name*."""
     if (card := db.card_name_to_card.get(name)) is None:
@@ -785,6 +818,38 @@ def _unmet_requirements(
     return set(unmet_requirements)
 
 
+def _draw_black_market_fallback(
+    kingdom_cards: list[Card],
+    candidates: list[Card],
+    black_market_fallback: Collection[Card] | None,
+    requirements: Iterable[KingdomRequirement],
+    rng: random.Random,
+) -> list[Card]:
+    """Draw at most one eligible Black Market card for a single open Kingdom slot."""
+    if len(kingdom_cards) != KINGDOM_PILE_COUNT - 1:
+        return []
+    if any(card.is_kingdom for card in candidates):
+        return []
+    if not black_market_fallback:
+        return []
+
+    unmet_requirements = {
+        requirement
+        for requirement in requirements
+        if not any(REQUIREMENT_RULES[requirement](card) for card in kingdom_cards)
+    }
+    eligible = [
+        card
+        for card in black_market_fallback
+        if all(
+            REQUIREMENT_RULES[requirement](card) for requirement in unmet_requirements
+        )
+    ]
+    if not eligible:
+        return []
+    return [rng.choice(sorted(eligible, key=KingdomSortOrder.NAME.sort_key))]
+
+
 def _draw_kingdom(  # noqa: PLR0913
     db: CardDatabase,
     *,
@@ -795,6 +860,7 @@ def _draw_kingdom(  # noqa: PLR0913
     include: Iterable[str] = (),
     exclude: Iterable[str] = (),
     rng: random.Random,
+    black_market_fallback: Collection[Card] | None = None,
 ) -> tuple[list[Card], list[Card], list[Card]]:
     """Draw 10 Kingdom cards and *min_landscapes* to *max_landscapes* Landscapes.
 
@@ -803,7 +869,8 @@ def _draw_kingdom(  # noqa: PLR0913
     named in *exclude* never are.
 
     Returns the Kingdom cards, the Landscapes, and the unused Kingdom cards in
-    random order.
+    random order. If no other Kingdom card is available for one free slot,
+    *black_market_fallback* can supply an eligible card.
     """
     # the included cards are drawn before the randomizer deck is shuffled
     kingdom_cards, landscapes, excluded_cards = _included_and_excluded_cards(
@@ -819,14 +886,18 @@ def _draw_kingdom(  # noqa: PLR0913
         for card in (*db.kingdom_cards.values(), *db.landscape_cards.values())
         if is_selectable(card)
         and card not in unavailable_cards
-        and (
-            sets_editions is None
-            or any((card.set, edition) in sets_editions for edition in card.editions)
-        )
+        and _is_in_selected_sets(card, sets_editions)
     ]
 
-    free_slot_count = KINGDOM_PILE_COUNT - len(kingdom_cards)
     kingdom_candidate_count = sum(card.is_kingdom for card in candidates)
+    kingdom_cards += _draw_black_market_fallback(
+        kingdom_cards,
+        candidates,
+        black_market_fallback,
+        requirements,
+        rng,
+    )
+    free_slot_count = KINGDOM_PILE_COUNT - len(kingdom_cards)
     if kingdom_candidate_count < free_slot_count:
         msg = f"Not enough kingdom cards: need {free_slot_count}, found {kingdom_candidate_count}"
         raise SetupGenerationError(msg)

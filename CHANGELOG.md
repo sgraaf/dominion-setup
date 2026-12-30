@@ -10,6 +10,10 @@ The **third number** is for emergencies when we need to start branches for older
 
 ## [Unreleased](https://github.com/sgraaf/dominion-setup/compare/2026.6.0...HEAD)
 
+### Fixed
+
+- Random Kingdom-card swaps (`--swap Smithy`, or `generate_game(swaps=[("Smithy", None)])`) now work when the Black Market deck contains every unused Kingdom card, including after a Board code round trip. If no other Kingdom card can be drawn, a random eligible Black Market card becomes the replacement and leaves the deck. The usual set, exclusion, and Kingdom requirement rules still apply; if no deck card is eligible, `generate_game` still raises `SetupGenerationError` (reported as a usage error by the CLI).
+
 ## [2026.6.0](https://github.com/sgraaf/dominion-setup/compare/2026.5.0...2026.6.0) - 2026-11-15
 
 This release lets swaps work on the Ally and the Prophecy of a game, so that `--swap "Architects' Guild"` replaces the Ally with a random one or a given one of the same kind. A swapped-out Ally or Prophecy is not drawn again, and `--exclude` now keeps Allies and Prophecies from being drawn.

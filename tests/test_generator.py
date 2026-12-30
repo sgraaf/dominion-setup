@@ -552,6 +552,88 @@ def test_swapping_in_a_black_market_card_takes_it_out_of_the_deck(
     assert set(deck[1:]) <= set(new_deck)
 
 
+@pytest.mark.parametrize("seed", range(5))
+@pytest.mark.parametrize(
+    ("requirements", "eligible"),
+    [
+        ([], {"Festival", "Laboratory", "Library", "Council Room"}),
+        ([KingdomRequirement.BUYS], {"Festival", "Council Room"}),
+    ],
+)
+def test_random_swap_uses_an_eligible_black_market_card_when_none_are_left(
+    db: CardDatabase,
+    seed: int,
+    requirements: list[KingdomRequirement],
+    eligible: set[str],
+) -> None:
+    kingdom = ["Black Market", *BASE_KINGDOM[1:]]
+    available = {"Festival", "Laboratory", "Library", "Council Room"}
+    base_cards = card_names(db.get_cards_by_set_edition(*BASE_2E))
+    options: dict[str, Any] = {
+        "sets_editions": {BASE_2E},
+        "include": kingdom,
+        "exclude": [name for name in base_cards if name not in {*kingdom, *available}],
+        "requirements": requirements,
+        "black_market_size": 15,
+    }
+    game = generate_game(db, rng=random.Random(seed), **options)
+    assert set(card_names(game.black_market_deck)) == available
+
+    board, _players = read_board_code(db, game.board.to_code())
+    swapped = generate_game(
+        db,
+        board=board,
+        sets_editions={BASE_2E},
+        exclude=options["exclude"],
+        requirements=requirements,
+        swaps=[("Market", None)],
+        rng=random.Random(seed),
+    )
+
+    [replacement] = set(card_names(swapped.kingdom_cards)) - {
+        *kingdom,
+        "Market",
+    }
+    assert replacement in eligible
+    assert replacement in card_names(game.black_market_deck)
+    assert replacement not in card_names(swapped.black_market_deck)
+    assert "Market" not in card_names(swapped.kingdom_cards)
+    assert len(swapped.black_market_deck) == len(game.black_market_deck) - 1
+
+
+def test_random_swap_fallback_keeps_excluded_black_market_cards(
+    db: CardDatabase,
+) -> None:
+    kingdom = ["Black Market", *BASE_KINGDOM[1:]]
+    available = {"Festival", "Laboratory"}
+    base_cards = card_names(db.get_cards_by_set_edition(*BASE_2E))
+    exclude = [name for name in base_cards if name not in {*kingdom, *available}]
+    game = generate_game(
+        db,
+        sets_editions={BASE_2E},
+        include=kingdom,
+        exclude=exclude,
+        black_market_size=15,
+        rng=random.Random(0),
+    )
+    assert set(card_names(game.black_market_deck)) == available
+
+    # With every other card excluded, Festival is the only fallback candidate.
+    swapped = generate_game(
+        db,
+        board=game.board,
+        sets_editions={BASE_2E},
+        exclude=[*exclude, "Laboratory"],
+        swaps=[("Chapel", None)],
+        rng=random.Random(0),
+    )
+    assert set(card_names(swapped.kingdom_cards)) == {
+        *kingdom,
+        "Festival",
+    } - {"Chapel"}
+    assert card_names(swapped.black_market_deck) == ["Laboratory"]
+
+
 @pytest.mark.parametrize("seed", range(10))
 def test_swapping_the_pile_of_a_trait_or_obelisk_moves_its_mark(
     db: CardDatabase,
