@@ -8,7 +8,9 @@ The **first number** of the version is the year.
 The **second number** is incremented with each release, starting at 1 for each year.
 The **third number** is for emergencies when we need to start branches for older releases.
 
-## [Unreleased](https://github.com/sgraaf/dominion-setup/compare/2026.7.0...HEAD)
+## [2026.8.0](https://github.com/sgraaf/dominion-setup/compare/2026.7.0...2026.8.0) - 2026-12-30
+
+This release prevents extra piles, such as the Bane for Young Witch, from running out of cards when the Black Market deck uses every unused Kingdom card. Pending piles are assigned together so one pile cannot take a card needed by another, and Black Market deck cards are not reused.
 
 ### Fixed
 
